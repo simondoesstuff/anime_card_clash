@@ -2,10 +2,24 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "uv: src",
+      "name": "uv: cli",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "uv run src",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "uv: boss pots",
       "type": "node-terminal",
       "request": "launch",
       "command": "echo 'all' | uv run src",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "uv: tower swapping",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "echo 'swap_tower' | uv run src",
       "cwd": "${workspaceFolder}"
     },
     {
@@ -27,13 +41,6 @@
       "type": "node-terminal",
       "request": "launch",
       "command": "powershell -Command \"function Send-Commands { 'rejoin'; Start-Sleep 7; 'all' }; Send-Commands | uv run src\"",
-      "cwd": "${workspaceFolder}"
-    },
-    {
-      "name": "uv: cli",
-      "type": "node-terminal",
-      "request": "launch",
-      "command": "uv run src",
       "cwd": "${workspaceFolder}"
     },
     {

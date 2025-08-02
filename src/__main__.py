@@ -4,8 +4,7 @@ import body
 from card_clasher import CardClasher
 from levels import interpret_instruction
 from rich import print
-
-from config import LEAVE_BATTLE
+from utils.types import Rect
 
 
 class CLI:
@@ -25,6 +24,10 @@ class CLI:
     def ladder_afk(self):
         """Start AFK loop - only handles disconnections, no auto battles"""
         self.cc.main(do_bosspots=False, do_ladder_afk=True)
+
+    def swap_tower(self):
+        """Monitor for floors 50 and 80, swap to decks 2 and 3 respectively"""
+        self.cc.swap_tower()
 
     def stop_pots(self):
         return self.cc.stop_pots()
@@ -75,6 +78,21 @@ class CLI:
         time.sleep(1)
         body.roblox()
         interpret_instruction(" ".join(instrs))
+
+    def show_rect(
+        self,
+        x_str: str,
+        y_str: str,
+        width_str: str,
+        height_str: str,
+        duration_str: str = "10",
+    ):
+        """Show a rectangle overlay on screen for coordinate analysis"""
+        x, y = float(x_str), float(y_str)
+        width, height = float(width_str), float(height_str)
+        duration = int(duration_str)
+        rect = Rect(pos=(x, y), size=(width, height))
+        body.show_rectangle_overlay(rect, duration)
 
     def help(self):
         """Displays this help message, listing all available commands."""

@@ -1,7 +1,7 @@
 import datetime
 import webbrowser
 from time import sleep, time
-from typing import final
+from typing import final, Callable
 from PIL import Image
 import numpy as np
 
@@ -32,10 +32,11 @@ from config import (
     SETTINGS,
     START_POTS,
     TELEPORT,
+    ScreenRect,
 )
 from ocr import fetch_screen, read_text
 from utils.logging import tprint
-from utils.types import Rect
+from utils.types import Rect, LoopState
 
 # TODO: general check for failure and do a top level restart & rejoin
 
@@ -52,6 +53,184 @@ class CardClasher:
     def __init__(self):
         # TODO: possible to remove this state?
         self._is_sprinting = False
+
+    # === LOOP PROCEDURE FUNCTIONS ===
+
+    def _handle_disconnection(self, state: LoopState) -> None:
+        """Handle disconnection and reconnection."""
+        if not self.is_connected():
+            tprint("[bold red]Disconnected, reconnecting...[/bold red]")
+            click(DISCONNECT.button)
+            sleep(12)
+            self.clean()
+            # Reset relevant state on disconnect
+            state.mode = None
+            state.swap_states.clear()  # Clear all swap states on disconnect
+
+    def _periodic_dismiss(self, state: LoopState) -> None:
+        """Dismiss popups every 45 loops."""
+        if state.loop % 45 == 0:
+            self.dismiss()
+
+    def _handle_ladder_afk(self, state: LoopState) -> None:
+        """Handle ladder AFK movement every 45 loops."""
+        if state.loop % 45 == 0 and state.do_ladder_afk:
+            keyup("w")
+            key("s", 0.5)
+            keydown("w")
+
+    def _handle_ui_nav_stuck(self, state: LoopState) -> None:
+        """Handle stuck UI navigation mode."""
+        if pixel_matches(
+            (0.7859375, 0.053703703703703705), "0xFFFFFF"
+        ) or pixel_matches((0.9713541666666666, 0.040740740740740744), "0xFFFFFF"):
+            tprint(
+                "[bold red]UI Nav mode detected stuck on, toggling off...[/bold red]"
+            )
+            key("\\")
+
+    def _ensure_battle_menu_is_open(self, state: LoopState) -> None:
+        """Ensure the battle menu is open."""
+        if not pixel_matches(BATTLE_STATUS.while_open, BATTLE_STATUS_COLOR):
+            tprint("[bold red]Battle menu is not open, opening it...[/bold red]")
+            self.open_battle_menu()
+            state.time_since_success = time()
+
+    def _handle_battle_timeout(self, state: LoopState) -> None:
+        """Handle 5-minute battle timeout."""
+        if time() - state.time_since_success >= 300:
+            tprint(
+                "[bold red]Out of battle for 5m. "
+                + "Something has gone seriously wrong. "
+                + "Rejoining...[/bold red]"
+            )
+            self.rejoin()
+            sleep(20)
+            self.clean()
+            state.time_since_success = time()
+            # Reset relevant state on timeout
+            state.mode = None
+            state.swap_states.clear()  # Clear all swap states on timeout
+
+    def _handle_boss_pots_mode(self, state: LoopState) -> None:
+        """Handle boss/pots mode switching."""
+        if not state.do_bosspots:
+            return
+
+        next_mode = "boss" if boss_ready() else "pots"
+
+        if state.mode != next_mode:
+            # stop previous
+            if state.mode is not None:
+                tprint(f"[green bold]Stopping {state.mode}[/green bold]")
+
+            if state.mode == "boss":
+                self.stop_boss()
+            elif state.mode == "pots":
+                self.stop_pots()
+
+            # start next
+            tprint(f"[bold green]Starting {next_mode}[/bold green]")
+
+            if next_mode == "boss":
+                self.start_boss()
+            else:
+                self.start_pots()
+
+        state.mode = next_mode
+
+    def _handle_battle_status(self, state: LoopState) -> None:
+        """Handle battle status monitoring."""
+        if not state.do_bosspots:
+            return
+
+        if pixel_matches(BATTLE_STATUS.while_closed, BATTLE_STATUS_COLOR):
+            state.time_since_success = time()
+        elif pixel_matches(BATTLE_STATUS.while_open, BATTLE_STATUS_COLOR):
+            tprint(
+                "[bold red]Battle status is detected stuck "
+                + "open, will try to close[/bold red]"
+            )
+            self.try_close_battle(instant=True)
+            key("\\")
+
+    def _detect_current_floor(self, state: LoopState) -> None:
+        """Detect and update the current tower floor in state."""
+        try:
+            reads = read_text(ScreenRect.TOWER_FLOOR_NUMBER)
+            current_floor = None
+
+            for text_data in reads:
+                text_content = text_data[0].lower().strip()
+                # Look for "floor" followed by a number
+                if "floor" in text_content:
+                    floor_index = text_content.find("floor")
+                    # Extract everything after "floor" and try to find a number
+                    after_floor = text_content[floor_index + 5 :].strip()
+                    # Split by spaces and look for the first number
+                    words = after_floor.split()
+                    for word in words:
+                        if word.isdigit():
+                            current_floor = int(word)
+                            break
+                    if current_floor is not None:
+                        break
+
+            # Update state with current floor
+            state.current_floor = current_floor
+
+        except Exception as e:
+            tprint(f"[yellow]Error detecting current floor: {e}[/yellow]")
+            state.current_floor = None
+
+    def _create_deck_swap_procedure(
+        self, target_floor: int, swap_deck: int
+    ) -> Callable:
+        """Create a parameterized deck swap procedure for a specific floor and deck."""
+
+        def deck_swap_procedure(state: LoopState) -> None:
+            if state.current_floor is None:
+                return
+
+            # If we found the target floor and haven't swapped yet
+            if state.current_floor == target_floor and not state.has_swapped_floor_deck(
+                target_floor, swap_deck
+            ):
+                tprint(
+                    f"[bold green]Floor {target_floor} detected! Swapping to deck {swap_deck}[/bold green]"
+                )
+                self.try_close_battle(instant=True)
+                self.set_deck(swap_deck)
+                state.mark_swapped(target_floor, swap_deck)
+                tprint(
+                    "[bold blue]Deck swap completed. Continuing to monitor...[/bold blue]"
+                )
+
+        return deck_swap_procedure
+
+    def _run_loop_procedures(
+        self, procedures: list[Callable], state: LoopState
+    ) -> bool:
+        """
+        Run a list of loop procedures with shared state.
+        Returns True if loop should continue, False if it should break.
+        """
+        # Handle disconnection first (highest priority)
+        self._handle_disconnection(state)
+
+        # Run all other procedures
+        for procedure in procedures:
+            try:
+                procedure(state)
+            except Exception as e:
+                tprint(f"[red]Error in loop procedure {procedure.__name__}: {e}[/red]")
+
+        # Increment loop counter and sleep
+        state.loop += 1
+        sleep(1)
+        return True
+
+    # === ORIGINAL METHODS ===
 
     def dismiss(self):
         roblox()
@@ -86,6 +265,19 @@ class CardClasher:
     def close_menu(self):
         roblox()
         keys(["\\", "Right", "Enter", "\\"], interval=0.3)
+
+    def open_battle_menu(self):
+        """
+        Open the battle menu by clicking the battle status button.
+        """
+        roblox()
+        if not until_pixel(BATTLE_STATUS.while_closed, BATTLE_STATUS_COLOR):
+            tprint(
+                "[bold red]Battle status is not open, can't open battle menu[/bold red]"
+            )
+            return
+        click(BATTLE_STATUS.while_closed)
+        click(BATTLE_STATUS.while_closed)
 
     def stop_boss(self):
         roblox()
@@ -282,87 +474,62 @@ class CardClasher:
             tprint(f"[bold red]An error occurred: {e}[/bold red]")
             raise e
 
+    def swap_tower(self):
+        """
+        Monitor the screen for tower floors and swap decks:
+        - Deck 2 at floor 50
+        - Deck 3 at floor 80
+        """
+        tprint("Starting [cyan bold]Tower Swap Monitor[/cyan bold]")
+        tprint("Will swap to deck 2 at floor 50 and deck 3 at floor 80\n")
+        self.clean()
+
+        # Initialize state
+        state = LoopState()
+
+        # Create parameterized deck swap procedures
+        deck_swap_50_to_2 = self._create_deck_swap_procedure(50, 2)
+        deck_swap_80_to_3 = self._create_deck_swap_procedure(80, 3)
+
+        # Define loop procedures for tower swapping
+        procedures = [
+            self._periodic_dismiss,
+            self._handle_ui_nav_stuck,
+            self._ensure_battle_menu_is_open,
+            self._detect_current_floor,  # Updates state.current_floor
+            deck_swap_50_to_2,  # Swap to deck 2 at floor 50
+            deck_swap_80_to_3,  # Swap to deck 3 at floor 80
+            self._handle_battle_timeout,
+        ]
+
+        # Main loop using procedures
+        while True:
+            # Special handling for tower mode battle status
+            if pixel_matches(BATTLE_STATUS.while_open, BATTLE_STATUS_COLOR):
+                state.time_since_success = time()
+
+            if not self._run_loop_procedures(procedures, state):
+                break
+
     def main(self, do_bosspots: bool = True, do_ladder_afk: bool = False):
         tprint("Hello from [magenta bold]anime-card-clash[/magenta bold]! :)")
         tprint("[italic]I hope you didn't already press 'shift'[/italic]\n")
         self.clean()
 
-        loop = 0
-        mode = None
-        time_since_success = time()
+        # Initialize state
+        state = LoopState(do_bosspots=do_bosspots, do_ladder_afk=do_ladder_afk)
 
+        # Define loop procedures for main mode
+        procedures = [
+            self._handle_boss_pots_mode,
+            self._handle_ui_nav_stuck,
+            self._periodic_dismiss,
+            self._handle_ladder_afk,
+            self._handle_battle_status,
+            self._handle_battle_timeout,
+        ]
+
+        # Main loop using procedures
         while True:
-            if not self.is_connected():
-                tprint("[bold red]Disconnected, reconnecting...[/bold red]")
-                click(DISCONNECT.button)
-                sleep(12)
-                self.clean()
-                mode = None
-
-            if do_bosspots:
-                next_mode = "boss" if boss_ready() else "pots"
-
-                if mode != next_mode:
-                    # stop previous
-
-                    if mode is not None:
-                        tprint(f"[green bold]Stopping {mode}[/green bold]")
-
-                    if mode == "boss":
-                        self.stop_boss()
-                    elif mode == "pots":
-                        self.stop_pots()
-
-                    # start next
-                    tprint(f"[bold green]Starting {next_mode}[/bold green]")
-
-                    if next_mode == "boss":
-                        self.start_boss()
-                    else:
-                        self.start_pots()
-
-                # TODO: make this a config option
-                if pixel_matches(
-                    (0.7859375, 0.053703703703703705), "0xFFFFFF"
-                ) or pixel_matches(
-                    (0.9713541666666666, 0.040740740740740744), "0xFFFFFF"
-                ):
-                    tprint(
-                        "[bold red]UI Nav mode detected stuck on, toggling off...[/bold red]"
-                    )
-                    key("\\")
-
-            if loop % 45 == 0:
-                self.dismiss()
-                if do_ladder_afk:
-                    keyup("w")
-                    key("s", 0.5)
-                    keydown("w")
-
-            if do_bosspots:
-                if pixel_matches(BATTLE_STATUS.while_closed, BATTLE_STATUS_COLOR):
-                    time_since_success = time()
-                elif pixel_matches(BATTLE_STATUS.while_open, BATTLE_STATUS_COLOR):
-                    tprint(
-                        "[bold red]Battle status is detected stuck "
-                        + "open, will try to close[/bold red]"
-                    )
-                    self.try_close_battle(instant=True)
-                    key("\\")
-
-                if time() - time_since_success >= 300:
-                    tprint(
-                        "[bold red]Out of battle for 5m. "
-                        + "Something has gone seriously wrong. "
-                        + "Rejoining...[/bold red]"
-                    )
-                    self.rejoin()
-                    sleep(20)
-                    self.clean()
-                    mode = None
-                    time_since_success = time()
-                    continue
-
-                mode = next_mode
-            loop += 1
-            sleep(1)
+            if not self._run_loop_procedures(procedures, state):
+                break

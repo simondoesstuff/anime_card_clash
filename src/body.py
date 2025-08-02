@@ -1,6 +1,8 @@
 import datetime
 from collections.abc import Iterable
 from time import sleep
+import tkinter as tk
+import threading
 
 from ahk import AHK
 
@@ -12,6 +14,75 @@ from utils.types import Rect
 # Initialize the AHK interface
 ahk = AHK(executable_path="./AutoHotkey/AutoHotkeyU32.exe")
 _mouse_speed: float = 2.5
+
+
+def show_rectangle_overlay(rect: Rect, duration: int = 10):
+    """
+    Show a rectangle overlay on screen for analysis.
+
+    @param rect: Rect object with normalized coordinates (0.0 to 1.0) relative to the Roblox window
+    @param duration: How long to show the overlay in seconds
+    """
+
+    def create_overlay():
+        try:
+            # Get Roblox window dimensions
+            win_x, win_y, win_width, win_height = roblox(activate=False)
+
+            # Extract position and size from Rect
+            x, y = rect.pos
+            width_norm, height_norm = rect.size
+
+            # Convert normalized coordinates to absolute pixels
+            abs_x = int(win_x + x * win_width)
+            abs_y = int(win_y + y * win_height)
+            abs_width = int(width_norm * win_width)
+            abs_height = int(height_norm * win_height)
+
+            tprint(
+                f"[cyan]Showing rectangle overlay at pos=({x:.3f}, {y:.3f}) size=({width_norm:.3f}, {height_norm:.3f})[/cyan]"
+            )
+            tprint(
+                f"[cyan]Absolute coordinates: ({abs_x}, {abs_y}) size=({abs_width}x{abs_height})[/cyan]"
+            )
+
+            # Create tkinter overlay window
+            root = tk.Tk()
+            root.title("Rectangle Overlay")
+            root.geometry(f"{abs_width}x{abs_height}+{abs_x}+{abs_y}")
+            root.attributes("-topmost", True)
+            root.attributes("-alpha", 0.3)  # Semi-transparent
+            root.configure(bg="red")
+            root.overrideredirect(True)  # Remove window decorations
+
+            # Create a frame with border
+            frame = tk.Frame(
+                root, bg="red", highlightbackground="yellow", highlightthickness=3
+            )
+            frame.pack(fill="both", expand=True)
+
+            # Add coordinate label
+            label = tk.Label(
+                frame,
+                text=f"pos=({x:.3f}, {y:.3f})\nsize=({width_norm:.3f}, {height_norm:.3f})",
+                bg="red",
+                fg="white",
+                font=("Arial", 10, "bold"),
+            )
+            label.place(relx=0.5, rely=0.5, anchor="center")
+
+            # Auto-close after duration
+            root.after(duration * 1000, root.destroy)
+
+            # Start the GUI event loop
+            root.mainloop()
+
+        except Exception as e:
+            tprint(f"[bold red]Error showing rectangle overlay: {e}[/bold red]")
+
+    # Run overlay in a separate thread to avoid blocking
+    thread = threading.Thread(target=create_overlay, daemon=True)
+    thread.start()
 
 
 def roblox(activate=True) -> tuple[int, int, int, int]:
