@@ -32,7 +32,7 @@ def roblox(activate=True) -> tuple[int, int, int, int]:
     if activate:
         roblox_win.activate()
 
-    return roblox_win.get_position() # x, y, w, h
+    return roblox_win.get_position()  # x, y, w, h
 
 
 def mouse_move(coord: tuple[float, float], speed: float = 2.5):
@@ -107,7 +107,7 @@ def scroll(amount: int):
     Args:
         amount: The number of "clicks" to scroll. Positive scrolls down, negative scrolls up.
     """
-    roblox() # Called for activation; the returned tuple is ignored
+    roblox()  # Called for activation; the returned tuple is ignored
     direction = "wheeldown" if amount > 0 else "wheelup"
 
     for _ in range(abs(amount)):
@@ -192,7 +192,7 @@ def keys(
         interval: Time in seconds to wait between key presses.
         simultaneous: If True, press all keys down together, hold, then release.
     """
-    roblox() # Called for activation; the returned tuple is ignored
+    roblox()  # Called for activation; the returned tuple is ignored
 
     if simultaneous:
         for key in keys_to_press:
@@ -223,6 +223,14 @@ def key(key_to_press: str, duration: float = 0):
     keys([key_to_press], duration=duration)
 
 
+def keydown(key_to_press: str):
+    ahk.key_down(key_to_press)
+
+
+def keyup(key_to_press: str):
+    ahk.key_up(key_to_press)
+
+
 def click(
     coord: tuple[float, float] | None = None,
     double: bool = True,
@@ -238,7 +246,7 @@ def click(
         and_wait: Time in seconds to wait before the click.
         right: If True, performs a right click.
     """
-    roblox() # Called for activation; the returned tuple is ignored
+    roblox()  # Called for activation; the returned tuple is ignored
 
     if coord is not None:
         mouse_move(coord)

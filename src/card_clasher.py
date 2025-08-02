@@ -10,6 +10,8 @@ from body import (
     click,
     key,
     keys,
+    keydown,
+    keyup,
     mouse_move,
     pixel_matches,
     scroll,
@@ -280,63 +282,7 @@ class CardClasher:
             tprint(f"[bold red]An error occurred: {e}[/bold red]")
             raise e
 
-    def afk_loop(self):
-        """
-        AFK loop that only handles disconnections and rejoining,
-        without automatically starting boss or pots battles.
-        """
-        tprint("Starting [cyan bold]AFK loop[/cyan bold] - no auto battles will start")
-        tprint("[italic]Only monitoring connection and rejoining if needed[/italic]\n")
-        self.clean()
-
-        loop = 0
-        time_since_success = time()
-
-        while True:
-            if not self.is_connected():
-                tprint("[bold red]Disconnected, reconnecting...[/bold red]")
-                click(DISCONNECT.button)
-                sleep(12)
-                self.clean()
-
-            if loop % 45 == 0:
-                self.dismiss()
-
-            # TODO: make this a config option
-            if pixel_matches(
-                (0.7859375, 0.053703703703703705), "0xFFFFFF"
-            ) or pixel_matches((0.9713541666666666, 0.040740740740740744), "0xFFFFFF"):
-                tprint(
-                    "[bold red]UI Nav mode detected stuck on, toggling off...[/bold red]"
-                )
-                key("\\")
-
-            if pixel_matches(BATTLE_STATUS.while_closed, BATTLE_STATUS_COLOR):
-                time_since_success = time()
-            elif pixel_matches(BATTLE_STATUS.while_open, BATTLE_STATUS_COLOR):
-                tprint(
-                    "[bold red]Battle status is detected stuck "
-                    + "open, will try to close[/bold red]"
-                )
-                self.try_close_battle(instant=True)
-                key("\\")
-
-            if time() - time_since_success >= 300:
-                tprint(
-                    "[bold red]Out of battle for 5m. "
-                    + "Something has gone seriously wrong. "
-                    + "Rejoining...[/bold red]"
-                )
-                self.rejoin()
-                sleep(20)
-                self.clean()
-                time_since_success = time()
-                continue
-
-            loop += 1
-            sleep(1)
-
-    def main(self):
+    def main(self, do_bosspots: bool = True, do_ladder_afk: bool = False):
         tprint("Hello from [magenta bold]anime-card-clash[/magenta bold]! :)")
         tprint("[italic]I hope you didn't already press 'shift'[/italic]\n")
         self.clean()
@@ -353,62 +299,70 @@ class CardClasher:
                 self.clean()
                 mode = None
 
-            next_mode = "boss" if boss_ready() else "pots"
+            if do_bosspots:
+                next_mode = "boss" if boss_ready() else "pots"
 
-            if mode != next_mode:
-                # stop previous
+                if mode != next_mode:
+                    # stop previous
 
-                if mode is not None:
-                    tprint(f"[green bold]Stopping {mode}[/green bold]")
+                    if mode is not None:
+                        tprint(f"[green bold]Stopping {mode}[/green bold]")
 
-                if mode == "boss":
-                    self.stop_boss()
-                elif mode == "pots":
-                    self.stop_pots()
+                    if mode == "boss":
+                        self.stop_boss()
+                    elif mode == "pots":
+                        self.stop_pots()
 
-                # start next
-                tprint(f"[bold green]Starting {next_mode}[/bold green]")
+                    # start next
+                    tprint(f"[bold green]Starting {next_mode}[/bold green]")
 
-                if next_mode == "boss":
-                    self.start_boss()
-                else:
-                    self.start_pots()
+                    if next_mode == "boss":
+                        self.start_boss()
+                    else:
+                        self.start_pots()
+
+                # TODO: make this a config option
+                if pixel_matches(
+                    (0.7859375, 0.053703703703703705), "0xFFFFFF"
+                ) or pixel_matches(
+                    (0.9713541666666666, 0.040740740740740744), "0xFFFFFF"
+                ):
+                    tprint(
+                        "[bold red]UI Nav mode detected stuck on, toggling off...[/bold red]"
+                    )
+                    key("\\")
 
             if loop % 45 == 0:
                 self.dismiss()
+                if do_ladder_afk:
+                    keyup("w")
+                    key("s", 0.5)
+                    keydown("w")
 
-            # TODO: make this a config option
-            if pixel_matches(
-                (0.7859375, 0.053703703703703705), "0xFFFFFF"
-            ) or pixel_matches((0.9713541666666666, 0.040740740740740744), "0xFFFFFF"):
-                tprint(
-                    "[bold red]UI Nav mode detected stuck on, toggling off...[/bold red]"
-                )
-                key("\\")
+            if do_bosspots:
+                if pixel_matches(BATTLE_STATUS.while_closed, BATTLE_STATUS_COLOR):
+                    time_since_success = time()
+                elif pixel_matches(BATTLE_STATUS.while_open, BATTLE_STATUS_COLOR):
+                    tprint(
+                        "[bold red]Battle status is detected stuck "
+                        + "open, will try to close[/bold red]"
+                    )
+                    self.try_close_battle(instant=True)
+                    key("\\")
 
-            if pixel_matches(BATTLE_STATUS.while_closed, BATTLE_STATUS_COLOR):
-                time_since_success = time()
-            elif pixel_matches(BATTLE_STATUS.while_open, BATTLE_STATUS_COLOR):
-                tprint(
-                    "[bold red]Battle status is detected stuck "
-                    + "open, will try to close[/bold red]"
-                )
-                self.try_close_battle(instant=True)
-                key("\\")
+                if time() - time_since_success >= 300:
+                    tprint(
+                        "[bold red]Out of battle for 5m. "
+                        + "Something has gone seriously wrong. "
+                        + "Rejoining...[/bold red]"
+                    )
+                    self.rejoin()
+                    sleep(20)
+                    self.clean()
+                    mode = None
+                    time_since_success = time()
+                    continue
 
-            if time() - time_since_success >= 300:
-                tprint(
-                    "[bold red]Out of battle for 5m. "
-                    + "Something has gone seriously wrong. "
-                    + "Rejoining...[/bold red]"
-                )
-                self.rejoin()
-                sleep(20)
-                self.clean()
-                mode = None
-                time_since_success = time()
-                continue
-
-            mode = next_mode
+                mode = next_mode
             loop += 1
             sleep(1)

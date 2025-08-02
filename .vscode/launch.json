@@ -9,6 +9,13 @@
       "cwd": "${workspaceFolder}"
     },
     {
+      "name": "uv: ladder afk",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "echo 'ladder_afk' | uv run src",
+      "cwd": "${workspaceFolder}"
+    },
+    {
       "name": "uv: afk",
       "type": "node-terminal",
       "request": "launch",

@@ -20,7 +20,11 @@ class CLI:
 
     def afk(self):
         """Start AFK loop - only handles disconnections, no auto battles"""
-        self.cc.afk_loop()
+        self.cc.main(do_bosspots=False, do_ladder_afk=False)
+
+    def ladder_afk(self):
+        """Start AFK loop - only handles disconnections, no auto battles"""
+        self.cc.main(do_bosspots=False, do_ladder_afk=True)
 
     def stop_pots(self):
         return self.cc.stop_pots()
