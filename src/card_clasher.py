@@ -162,8 +162,8 @@ class CardClasher:
             key("\\")
 
     def _handle_tower_reset(self, state: LoopState) -> None:
-        """Reset swap states when tower floors reset (floors 0-5)."""
-        if state.current_floor is not None and state.current_floor in range(0, 6):
+        """Reset swap states when tower floors reset (floors 0-2)."""
+        if state.current_floor is not None and state.current_floor in range(0, 3):
             # Only handle reset once per run
             if not state.has_reset_this_run:
                 if state.swap_states:  # Only reset if there are swap states to clear
@@ -278,7 +278,7 @@ class CardClasher:
         sleep(1)
         return True
 
-    # === ORIGINAL METHODS ===
+    # === PUBLIC METHODS ===
 
     def dismiss(self):
         roblox()
@@ -511,25 +511,21 @@ class CardClasher:
         """
         tprint("Starting [cyan bold]Tower Swap Monitor[/cyan bold]")
 
-        state = LoopState()
-        procedures = [
-            Procedure(self._periodic_dismiss, interval=45),
-            Procedure(self._handle_ui_nav_stuck),
-            Procedure(self._ensure_battle_menu_is_open),
-            Procedure(self._detect_current_floor),
-            Procedure(self._handle_tower_reset),
-            Procedure(self._create_deck_swap_procedure(range(0, 5), 1)),
-            Procedure(self._create_deck_swap_procedure(range(60, 65), 2)),
-            Procedure(self._create_deck_swap_procedure(range(83, 90), 3)),
-            Procedure(self._handle_battle_timeout),
-        ]
-
         while True:
-            # Special handling for tower mode battle status
-            if pixel_matches(BATTLE_STATUS.while_open, BATTLE_STATUS_COLOR):
-                state.time_since_success = time()
-
-            if not self._run_loop_procedures(procedures, state):
+            if not self._run_loop_procedures(
+                [
+                    Procedure(self._periodic_dismiss, interval=45),
+                    Procedure(self._handle_ui_nav_stuck),
+                    Procedure(self._ensure_battle_menu_is_open),
+                    Procedure(self._detect_current_floor),
+                    Procedure(self._handle_tower_reset),
+                    Procedure(self._create_deck_swap_procedure(range(0, 5), 1)),
+                    Procedure(self._create_deck_swap_procedure(range(60, 65), 2)),
+                    Procedure(self._create_deck_swap_procedure(range(83, 90), 3)),
+                    Procedure(self._handle_battle_timeout),
+                ],
+                LoopState(),
+            ):
                 break
 
     def main(self, do_bosspots: bool = True, do_ladder_afk: bool = False):
@@ -537,16 +533,16 @@ class CardClasher:
         tprint("[italic]I hope you didn't already press 'shift'[/italic]\n")
         self.clean()
 
-        state = LoopState(do_bosspots=do_bosspots, do_ladder_afk=do_ladder_afk)
-        procedures = [
-            Procedure(self._handle_boss_pots_mode),
-            Procedure(self._handle_ui_nav_stuck),
-            Procedure(self._periodic_dismiss, interval=45),
-            Procedure(self._handle_ladder_afk, interval=45),
-            Procedure(self._handle_battle_status),
-            Procedure(self._handle_battle_timeout),
-        ]
-
         while True:
-            if not self._run_loop_procedures(procedures, state):
+            if not self._run_loop_procedures(
+                [
+                    Procedure(self._handle_boss_pots_mode),
+                    Procedure(self._handle_ui_nav_stuck),
+                    Procedure(self._periodic_dismiss, interval=45),
+                    Procedure(self._handle_ladder_afk, interval=45),
+                    Procedure(self._handle_battle_status),
+                    Procedure(self._handle_battle_timeout),
+                ],
+                LoopState(do_bosspots=do_bosspots, do_ladder_afk=do_ladder_afk),
+            ):
                 break

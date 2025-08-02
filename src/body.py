@@ -26,14 +26,12 @@ def show_rectangle_overlay(rect: Rect, duration: int = 10):
 
     def create_overlay():
         try:
-            # Get Roblox window dimensions
             win_x, win_y, win_width, win_height = roblox(activate=False)
 
-            # Extract position and size from Rect
             x, y = rect.pos
             width_norm, height_norm = rect.size
 
-            # Convert normalized coordinates to absolute pixels
+            # Normalized -> Absolute conversion
             abs_x = int(win_x + x * win_width)
             abs_y = int(win_y + y * win_height)
             abs_width = int(width_norm * win_width)
@@ -74,7 +72,7 @@ def show_rectangle_overlay(rect: Rect, duration: int = 10):
             # Auto-close after duration
             root.after(duration * 1000, root.destroy)
 
-            # Start the GUI event loop
+            # Start GUI event loop
             root.mainloop()
 
         except Exception as e:
