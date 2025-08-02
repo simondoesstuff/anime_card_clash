@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Optional, Any, Dict
+from typing import Optional, Any, Dict, Callable
 from time import time
 
 
@@ -7,6 +7,18 @@ from time import time
 class Rect:
     pos: tuple[float, float]
     size: tuple[float, float]
+
+
+@dataclass
+class Procedure:
+    """A procedure that runs at specified intervals during the loop."""
+
+    func: Callable[[Any], None]  # Function that takes LoopState as parameter
+    interval: int = 1  # Run every N loops (1 = every loop, 45 = every 45 loops)
+
+    def should_run(self, loop_count: int) -> bool:
+        """Check if this procedure should run on the given loop count."""
+        return loop_count % self.interval == 0
 
 
 @dataclass
@@ -27,6 +39,10 @@ class LoopState:
     # Swap tracking - using dict to allow dynamic floor/deck combinations
     swap_states: Dict[str, bool] = field(default_factory=dict)
 
+    # Tower reset tracking
+    last_tower_reset_time: Optional[float] = None
+    has_reset_this_run: bool = False  # Track if we've already processed this reset
+
     # Extension point for additional state
     extra: Dict[str, Any] = field(default_factory=dict)
 
@@ -41,3 +57,13 @@ class LoopState:
     def mark_swapped(self, floor: int, deck: int) -> None:
         """Mark a specific floor/deck combination as swapped."""
         self.swap_states[self.get_swap_key(floor, deck)] = True
+
+    def get_time_since_last_reset(self) -> Optional[str]:
+        """Get formatted time since last tower reset (e.g., '10m 7s')."""
+        if self.last_tower_reset_time is None:
+            return None
+
+        elapsed = time() - self.last_tower_reset_time
+        minutes = int(elapsed // 60)
+        seconds = int(elapsed % 60)
+        return f"{minutes}m {seconds}s"

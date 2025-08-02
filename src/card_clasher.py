@@ -36,7 +36,7 @@ from config import (
 )
 from ocr import fetch_screen, read_text
 from utils.logging import tprint
-from utils.types import Rect, LoopState
+from utils.types import Rect, LoopState, Procedure
 
 # TODO: general check for failure and do a top level restart & rejoin
 
@@ -68,13 +68,12 @@ class CardClasher:
             state.swap_states.clear()  # Clear all swap states on disconnect
 
     def _periodic_dismiss(self, state: LoopState) -> None:
-        """Dismiss popups every 45 loops."""
-        if state.loop % 45 == 0:
-            self.dismiss()
+        """Dismiss popups."""
+        self.dismiss()
 
     def _handle_ladder_afk(self, state: LoopState) -> None:
-        """Handle ladder AFK movement every 45 loops."""
-        if state.loop % 45 == 0 and state.do_ladder_afk:
+        """Handle ladder AFK movement."""
+        if state.do_ladder_afk:
             keyup("w")
             key("s", 0.5)
             keydown("w")
@@ -92,8 +91,16 @@ class CardClasher:
     def _ensure_battle_menu_is_open(self, state: LoopState) -> None:
         """Ensure the battle menu is open."""
         if not pixel_matches(BATTLE_STATUS.while_open, BATTLE_STATUS_COLOR):
+            state.extra["_internal_battle_menu_not_open"] = (
+                state.extra.get("_internal_battle_menu_not_open", 0) + 1
+            )
+        else:
+            state.extra["_internal_battle_menu_not_open"] = 0
+
+        if state.extra["_internal_battle_menu_not_open"] > 3:
             tprint("[bold red]Battle menu is not open, opening it...[/bold red]")
             self.open_battle_menu()
+            state.extra["_internal_battle_menu_not_open"] = 0
             state.time_since_success = time()
 
     def _handle_battle_timeout(self, state: LoopState) -> None:
@@ -154,6 +161,39 @@ class CardClasher:
             self.try_close_battle(instant=True)
             key("\\")
 
+    def _handle_tower_reset(self, state: LoopState) -> None:
+        """Reset swap states when tower floors reset (floors 0-5)."""
+        if state.current_floor is not None and state.current_floor in range(0, 6):
+            # Only handle reset once per run
+            if not state.has_reset_this_run:
+                if state.swap_states:  # Only reset if there are swap states to clear
+                    # Show time since last reset if available
+                    time_since_reset = state.get_time_since_last_reset()
+                    if time_since_reset:
+                        tprint(
+                            f"[yellow]Tower reset detected (floor {state.current_floor}). Previous run took: {time_since_reset}[/yellow]"
+                        )
+                    else:
+                        tprint(
+                            f"[yellow]Tower reset detected (floor {state.current_floor}). Starting new run...[/yellow]"
+                        )
+
+                    # Clear swap states for new run
+                    state.swap_states.clear()
+                elif state.last_tower_reset_time is None:
+                    # First time seeing early floors, record as start time
+                    tprint(
+                        f"[cyan]Tower run started at floor {state.current_floor}. Timer begins now...[/cyan]"
+                    )
+
+                # Record the reset time and mark as handled
+                state.last_tower_reset_time = time()
+                state.has_reset_this_run = True
+        else:
+            # We're out of the reset range, allow reset detection for next run
+            if state.current_floor is not None and state.current_floor > 5:
+                state.has_reset_this_run = False
+
     def _detect_current_floor(self, state: LoopState) -> None:
         """Detect and update the current tower floor in state."""
         try:
@@ -184,46 +224,54 @@ class CardClasher:
             state.current_floor = None
 
     def _create_deck_swap_procedure(
-        self, target_floor: int, swap_deck: int
+        self, floor_range: range, swap_deck: int
     ) -> Callable:
-        """Create a parameterized deck swap procedure for a specific floor and deck."""
+        """Create a parameterized deck swap procedure for a floor range and deck."""
+        start_floor = floor_range.start
+        end_floor = floor_range.stop - 1  # range.stop is exclusive, so subtract 1
 
         def deck_swap_procedure(state: LoopState) -> None:
             if state.current_floor is None:
                 return
 
-            # If we found the target floor and haven't swapped yet
-            if state.current_floor == target_floor and not state.has_swapped_floor_deck(
-                target_floor, swap_deck
-            ):
-                tprint(
-                    f"[bold green]Floor {target_floor} detected! Swapping to deck {swap_deck}[/bold green]"
-                )
-                self.try_close_battle(instant=True)
-                self.set_deck(swap_deck)
-                state.mark_swapped(target_floor, swap_deck)
-                tprint(
-                    "[bold blue]Deck swap completed. Continuing to monitor...[/bold blue]"
-                )
+            # Check if current floor is in the target range
+            if state.current_floor in floor_range:
+                # Check if we haven't swapped for this range yet
+                if not state.has_swapped_floor_deck(start_floor, swap_deck):
+                    tprint(
+                        f"[bold green]Floor {state.current_floor} (range {start_floor}-{end_floor}) detected! Swapping to deck {swap_deck}[/bold green]"
+                    )
+                    for _ in range(5):
+                        click(BATTLE_STATUS.while_open)
+                        sleep(0.3)
+                    self.set_deck(swap_deck)
+                    # Mark as swapped using the start floor as the key
+                    state.mark_swapped(start_floor, swap_deck)
+                    tprint(
+                        "[bold blue]Deck swap completed. Continuing to monitor...[/bold blue]"
+                    )
 
         return deck_swap_procedure
 
     def _run_loop_procedures(
-        self, procedures: list[Callable], state: LoopState
+        self, procedures: list[Procedure], state: LoopState
     ) -> bool:
         """
-        Run a list of loop procedures with shared state.
+        Run a list of loop procedures with shared state and intervals.
         Returns True if loop should continue, False if it should break.
         """
-        # Handle disconnection first (highest priority)
+        # Handle disconnection first (highest priority) - always runs
         self._handle_disconnection(state)
 
-        # Run all other procedures
+        # Run procedures based on their intervals
         for procedure in procedures:
             try:
-                procedure(state)
+                if procedure.should_run(state.loop):
+                    procedure.func(state)
             except Exception as e:
-                tprint(f"[red]Error in loop procedure {procedure.__name__}: {e}[/red]")
+                tprint(
+                    f"[red]Error in loop procedure {procedure.func.__name__}: {e}[/red]"
+                )
 
         # Increment loop counter and sleep
         state.loop += 1
@@ -376,23 +424,6 @@ class CardClasher:
         self.close_menu()
         key("a", 1)
 
-    def try_close_battle(self, instant: bool = False):
-        """
-        Try to close the battle screen if it is open.
-        """
-        roblox()
-
-        if until_pixel(
-            BATTLE_STATUS.while_open,
-            BATTLE_STATUS_COLOR,
-            timeout=15 if not instant else 1,
-        ):
-            self.close_menu()
-        else:
-            tprint(
-                "[yellow]Tried (and [bold red]failed[/bold red]) to close the battle screen, but it wasn't open or something [bold]GG[/bold][/yellow]"
-            )
-
     def is_connected(self):
         if not pixel_matches(DISCONNECT.left, DISCONNECT.background):
             return True
@@ -476,33 +507,23 @@ class CardClasher:
 
     def swap_tower(self):
         """
-        Monitor the screen for tower floors and swap decks:
-        - Deck 2 at floor 50
-        - Deck 3 at floor 80
+        Monitor the screen for tower floors and swap decks
         """
         tprint("Starting [cyan bold]Tower Swap Monitor[/cyan bold]")
-        tprint("Will swap to deck 2 at floor 50 and deck 3 at floor 80\n")
-        self.clean()
 
-        # Initialize state
         state = LoopState()
-
-        # Create parameterized deck swap procedures
-        deck_swap_50_to_2 = self._create_deck_swap_procedure(50, 2)
-        deck_swap_80_to_3 = self._create_deck_swap_procedure(80, 3)
-
-        # Define loop procedures for tower swapping
         procedures = [
-            self._periodic_dismiss,
-            self._handle_ui_nav_stuck,
-            self._ensure_battle_menu_is_open,
-            self._detect_current_floor,  # Updates state.current_floor
-            deck_swap_50_to_2,  # Swap to deck 2 at floor 50
-            deck_swap_80_to_3,  # Swap to deck 3 at floor 80
-            self._handle_battle_timeout,
+            Procedure(self._periodic_dismiss, interval=45),
+            Procedure(self._handle_ui_nav_stuck),
+            Procedure(self._ensure_battle_menu_is_open),
+            Procedure(self._detect_current_floor),
+            Procedure(self._handle_tower_reset),
+            Procedure(self._create_deck_swap_procedure(range(0, 5), 1)),
+            Procedure(self._create_deck_swap_procedure(range(60, 65), 2)),
+            Procedure(self._create_deck_swap_procedure(range(83, 90), 3)),
+            Procedure(self._handle_battle_timeout),
         ]
 
-        # Main loop using procedures
         while True:
             # Special handling for tower mode battle status
             if pixel_matches(BATTLE_STATUS.while_open, BATTLE_STATUS_COLOR):
@@ -516,20 +537,16 @@ class CardClasher:
         tprint("[italic]I hope you didn't already press 'shift'[/italic]\n")
         self.clean()
 
-        # Initialize state
         state = LoopState(do_bosspots=do_bosspots, do_ladder_afk=do_ladder_afk)
-
-        # Define loop procedures for main mode
         procedures = [
-            self._handle_boss_pots_mode,
-            self._handle_ui_nav_stuck,
-            self._periodic_dismiss,
-            self._handle_ladder_afk,
-            self._handle_battle_status,
-            self._handle_battle_timeout,
+            Procedure(self._handle_boss_pots_mode),
+            Procedure(self._handle_ui_nav_stuck),
+            Procedure(self._periodic_dismiss, interval=45),
+            Procedure(self._handle_ladder_afk, interval=45),
+            Procedure(self._handle_battle_status),
+            Procedure(self._handle_battle_timeout),
         ]
 
-        # Main loop using procedures
         while True:
             if not self._run_loop_procedures(procedures, state):
                 break
